@@ -22,7 +22,7 @@ trap cleanup EXIT
 config_json() { COMPOSE_PROFILES=db,tools compose config --format json; }
 
 test_compose_config() {
-  docker compose --env-file .env.example config -q
+  env -u TC_IMAGE -u TC_IMAGE_TAG docker compose --env-file .env.example config -q
   compose config -q
   local out
   out="$(env -u TC_IMAGE_TAG docker compose --env-file tests/test.env config -q 2>&1)" && { echo "config passed without TC_IMAGE_TAG" >&2; return 1; }
@@ -44,13 +44,18 @@ test_db_not_published() {
 }
 
 main() {
-  local tests=("$@") t
+  local tests=("$@") t out rc
   if ((${#tests[@]} == 0)); then
     mapfile -t tests < <(grep -oE '^test_[A-Za-z0-9_]+' "${BASH_SOURCE[0]}")
   fi
   for t in "${tests[@]}"; do
     reset
-    if out="$("$t" 2>&1)"; then
+    # No if/||/&& around the call: set -e must stay active inside the test.
+    set +e
+    out="$(set -e; "$t" 2>&1)"
+    rc=$?
+    set -e
+    if ((rc == 0)); then
       echo "PASS $t"
     else
       echo "FAIL $t: $out"
