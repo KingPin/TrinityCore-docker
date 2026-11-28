@@ -93,6 +93,16 @@ test_backup_disabled() {
   assert_eq "$(find "$BACKUP_DIR" -mindepth 1 | wc -l)" 0
 }
 
+test_backup_loop_survives_failure() {
+  backup_setup
+  trap 'docker rm -f tc-test-backup-fail >/dev/null 2>&1' RETURN
+  DB_PASSWORD=wrong BACKUP_INTERVAL=3 compose run -d --no-deps --name tc-test-backup-fail backup >/dev/null
+  sleep 8
+  assert_eq "$(docker inspect -f '{{.State.Running}}' tc-test-backup-fail)" true
+  assert_contains "$(docker logs tc-test-backup-fail 2>&1)" "Daily backup failed"
+  assert_eq "$(find "$BACKUP_DIR" -mindepth 1 | wc -l)" 0
+}
+
 test_backup_root_owned_dir() {
   backup_setup
   docker run --rm -v "$BACKUP_DIR:/x" alpine mkdir /x/sub

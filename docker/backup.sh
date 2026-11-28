@@ -6,14 +6,16 @@ set -euo pipefail
 source /usr/local/bin/lib.sh
 
 BACKUP_ROOT=/backups
+INTERVAL="${BACKUP_INTERVAL:-3600}"
 KEEP_DAYS="${BACKUP_KEEP_DAYS:-7}"
+[[ $KEEP_DAYS =~ ^[0-9]+$ ]] || die "BACKUP_KEEP_DAYS must be a whole number of days, such as 7."
 
 run_backup() {
   local reason="$1" name tmp args
   name="$(date -u +%Y%m%dT%H%M%SZ)-$reason"
   tmp="$BACKUP_ROOT/.tmp-$name"
   mapfile -t args < <(_db_args)
-  mkdir -p "$tmp"
+  mkdir -p "$tmp" || die "Cannot write to /backups. Check the permissions of the backup directory."
   if ! MYSQL_PWD="${DB_PASSWORD:-}" mariadb-dump "${args[@]}" --user=trinity \
       --single-transaction --routines --triggers --add-drop-database \
       --databases auth characters world | gzip >"$tmp/trinity.sql.gz" \
@@ -50,15 +52,15 @@ loop() {
   fi
   while true; do
     if [[ -z "$(find "$BACKUP_ROOT" -maxdepth 1 -type d -name '*-daily' -mmin -1440 -print -quit)" ]]; then
-      # A failed dump must not stop the loop; the next hour retries.
-      run_backup daily >/dev/null && prune || true
+      # A failed dump must not stop the loop; the next interval retries.
+      ( run_backup daily >/dev/null && prune ) || log "Daily backup failed. Retrying in $INTERVAL seconds."
     fi
-    sleep 3600
+    sleep "$INTERVAL"
   done
 }
 
 case "${1:-loop}" in
-  run)     run_backup "${2:?reason required}" ;;
+  run)     [[ -n ${2:-} ]] || die "Usage: backup.sh run <reason>"; run_backup "$2" ;;
   now)     run_backup manual && prune ;;
   prune)   prune ;;
   restore) restore "${2:-}" ;;
