@@ -17,7 +17,8 @@ fi
 if [[ $(id -u) -eq 0 ]]; then
   for dir in /data /logs /backups; do
     if [[ -d $dir && $(stat -c %u:%g "$dir") != "$PUID:$PGID" ]]; then
-      chown -R "$PUID:$PGID" "$dir"
+      chown -R "$PUID:$PGID" "$dir" 2>/dev/null \
+        || echo "Note: cannot change the owner of $dir (read-only mount?). Continuing." >&2
     fi
   done
   exec setpriv --reuid="$PUID" --regid="$PGID" --clear-groups "$0" "$@"

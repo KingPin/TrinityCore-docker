@@ -15,6 +15,14 @@ test_worldserver_no_data() {
   [[ $rc -eq 1 && $out == *"No client data. Run: docker compose run --rm extract"* ]]
 }
 
+test_worldserver_readonly_empty_volume() {
+  local vol="tc-entrypoint-check-$$" out rc=0
+  docker volume create "$vol" >/dev/null
+  out=$(docker run --rm -v "$vol:/data:ro" "$IMAGE" worldserver 2>&1) || rc=$?
+  docker volume rm "$vol" >/dev/null
+  [[ $rc -eq 1 && $out == *"No client data. Run: docker compose run --rm extract"* ]]
+}
+
 test_privilege_drop() {
   [[ $(docker run --rm "$IMAGE" id -u) == 1000 ]] &&
     [[ $(docker run --rm -e PUID=1234 -e PGID=1234 "$IMAGE" id -u) == 1234 ]]
@@ -52,7 +60,7 @@ test_no_mode_usage() {
   [[ $rc -ne 0 && $out == *Usage* ]]
 }
 
-for t in test_worldserver_no_data test_privilege_drop test_revision_env test_chown_root_owned_mount test_rejects_root_puid test_no_mode_usage; do
+for t in test_worldserver_no_data test_worldserver_readonly_empty_volume test_privilege_drop test_revision_env test_chown_root_owned_mount test_rejects_root_puid test_no_mode_usage; do
   check "$t"
 done
 exit "$fail"
