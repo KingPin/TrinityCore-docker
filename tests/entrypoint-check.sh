@@ -28,17 +28,31 @@ test_revision_env() {
 }
 
 test_chown_root_owned_mount() {
-  local dir owner
-  dir=$(mktemp -d)
-  docker run --rm -e PUID=1234 -e PGID=1234 -v "$dir:/backups" "$IMAGE" true
-  owner=$(stat -c %u "$dir")
-  # the dir is now owned by uid 1234, so remove it through the container
-  docker run --rm --entrypoint rm -v "$dir:/backups" "$IMAGE" -rf /backups/. 2>/dev/null || true
-  rmdir "$dir" 2>/dev/null || true
+  local base owner
+  base=$(mktemp -d)
+  # create a genuinely root-owned subdir through a root container
+  docker run --rm --entrypoint mkdir -v "$base:/x" "$IMAGE" /x/b
+  docker run --rm -e PUID=1234 -e PGID=1234 -v "$base/b:/backups" "$IMAGE" true
+  owner=$(stat -c %u "$base/b")
+  # root cleans up, since the subdir is not owned by the host user
+  docker run --rm --entrypoint rm -v "$base:/x" "$IMAGE" -rf /x/b
+  rmdir "$base"
   [[ $owner == 1234 ]]
 }
 
-for t in test_worldserver_no_data test_privilege_drop test_revision_env test_chown_root_owned_mount; do
+test_rejects_root_puid() {
+  local out rc=0
+  out=$(docker run --rm -e PUID=0 "$IMAGE" id -u 2>&1) || rc=$?
+  [[ $rc -ne 0 && $out == *PUID* ]]
+}
+
+test_no_mode_usage() {
+  local out rc=0
+  out=$(docker run --rm "$IMAGE" 2>&1) || rc=$?
+  [[ $rc -ne 0 && $out == *Usage* ]]
+}
+
+for t in test_worldserver_no_data test_privilege_drop test_revision_env test_chown_root_owned_mount test_rejects_root_puid test_no_mode_usage; do
   check "$t"
 done
 exit "$fail"

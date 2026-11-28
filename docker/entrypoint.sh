@@ -4,6 +4,11 @@ set -euo pipefail
 PUID="${PUID:-1000}"
 PGID="${PGID:-1000}"
 
+if ! [[ $PUID =~ ^[1-9][0-9]*$ && $PGID =~ ^[1-9][0-9]*$ ]]; then
+  echo "PUID and PGID must be positive whole numbers; TrinityCore does not run as root." >&2
+  exit 1
+fi
+
 if [[ -r /opt/trinitycore/REVISION ]]; then
   read -r TC_IMAGE_REVISION TC_IMAGE_REVISION_DATE < /opt/trinitycore/REVISION
   export TC_IMAGE_REVISION TC_IMAGE_REVISION_DATE
@@ -21,8 +26,9 @@ fi
 # shellcheck source=docker/lib.sh
 source /usr/local/bin/lib.sh
 
-mode="${1:-}"
-[[ $# -gt 0 ]] && shift
+[[ $# -gt 0 ]] || die "Usage: entrypoint.sh <init|backup|extract|authserver|worldserver|command> [args]"
+mode="$1"
+shift
 
 case "$mode" in
   init)    exec /usr/local/bin/init.sh "$@" ;;
