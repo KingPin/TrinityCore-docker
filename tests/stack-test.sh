@@ -129,6 +129,178 @@ test_backup_failure_leaves_nothing() {
   assert_eq "$(find "$BACKUP_DIR" -mindepth 1 | wc -l)" 0
 }
 
+# --- init service ---
+init_run() { compose run --rm --no-deps -T init; }
+# Run init, keep its output in $INIT_OUT and its exit code in $INIT_RC.
+init_try() { INIT_RC=0; INIT_OUT="$(init_run 2>&1)" || INIT_RC=$?; }
+init_fresh() { compose up -d --wait db >/dev/null; docker run --rm -v "$BACKUP_DIR:/x" alpine find /x -mindepth 1 -delete; init_run >/dev/null 2>&1; }
+image_rev() { docker run --rm --entrypoint cat "$TC_IMAGE:$TC_IMAGE_TAG" /opt/trinitycore/REVISION; }
+image_sha() { image_rev | cut -d' ' -f1; }
+row() { sql_as_root "SELECT CONCAT_WS(' ', revision, revision_date, state) FROM auth.docker_revision WHERE id=1"; }
+set_row() { # <sha> <date> <state>
+  sql_as_root "REPLACE INTO auth.docker_revision VALUES (1, '$1', $2, '$3')"
+}
+backups() { find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -name "$1" | wc -l; }
+
+test_init_fresh() {
+  compose up -d --wait db >/dev/null
+  init_run >/dev/null
+  assert_eq "$(sql_as_root "SELECT CONCAT(a.username, ' ', x.SecurityLevel, ' ', x.RealmID) FROM auth.account a JOIN auth.account_access x ON x.AccountID=a.id")" "TESTGM 3 -1"
+  assert_eq "$(sql_as_root "SELECT CONCAT_WS(' ', name, address, localAddress, port) FROM auth.realmlist WHERE id=1")" "TestRealm 10.0.0.5 10.0.0.5 8085"
+  [[ "$(sql_as_root "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='world'")" -gt 100 ]]
+  assert_eq "$(row)" "$(image_rev | sed 's/ \(.*\)/ \1 ok/')"
+  assert_eq "$(backups '*')" 0
+}
+
+test_init_verifier_matches() {
+  init_fresh
+  local salt
+  salt="$(sql_as_root "SELECT HEX(salt) FROM auth.account WHERE username='TESTGM'")"
+  assert_eq "$(sql_as_root "SELECT CONCAT(HEX(salt), ' ', HEX(verifier)) FROM auth.account WHERE username='TESTGM'")" \
+    "$(python3 tests/srp6_ref.py testgm testpass "$salt")"
+}
+
+test_init_idempotent() {
+  init_fresh
+  local salt
+  salt="$(sql_as_root "SELECT HEX(salt) FROM auth.account WHERE username='TESTGM'")"
+  # ClearOnlineAccounts only touches accounts that have a realmcharacters row.
+  sql_as_root "INSERT INTO auth.realmcharacters (realmid, acctid, numchars) SELECT 1, id, 1 FROM auth.account WHERE username='TESTGM';
+    UPDATE auth.account SET online=1 WHERE username='TESTGM'"
+  init_run >/dev/null
+  assert_eq "$(sql_as_root "SELECT online FROM auth.account WHERE username='TESTGM'")" 1
+  assert_eq "$(backups '*')" 0
+  assert_eq "$(sql_as_root "SELECT HEX(salt) FROM auth.account WHERE username='TESTGM'")" "$salt"
+}
+
+test_init_upgrade_backup() {
+  init_fresh
+  sql_as_root "INSERT INTO auth.realmcharacters (realmid, acctid, numchars) SELECT 1, id, 1 FROM auth.account WHERE username='TESTGM';
+    UPDATE auth.account SET online=1 WHERE username='TESTGM'"
+  set_row 1111111111111111111111111111111111111111 1 ok
+  init_run >/dev/null
+  local sha
+  sha="$(image_sha)"
+  assert_eq "$(backups "*-pre-upgrade-1111111-to-${sha:0:7}")" 1
+  assert_eq "$(row)" "$(image_rev | sed 's/ \(.*\)/ \1 ok/')"
+  # The updater ran, so the online flag was cleared.
+  assert_eq "$(sql_as_root "SELECT online FROM auth.account WHERE username='TESTGM'")" 0
+}
+
+test_init_refuses_downgrade() {
+  init_fresh
+  set_row 2222222222222222222222222222222222222222 9999999999 ok
+  init_try
+  [[ $INIT_RC -ne 0 ]]
+  assert_contains "$INIT_OUT" docs/upgrade.md
+  assert_eq "$(row)" "2222222222222222222222222222222222222222 9999999999 ok"
+}
+
+test_init_allow_downgrade() {
+  init_fresh
+  set_row 2222222222222222222222222222222222222222 9999999999 ok
+  ALLOW_DOWNGRADE=1 init_run >/dev/null
+  assert_eq "$(backups '*-pre-upgrade-2222222-to-*')" 1
+  assert_eq "$(row)" "$(image_rev | sed 's/ \(.*\)/ \1 ok/')"
+}
+
+test_init_resumes_pending() {
+  init_fresh
+  set_row "$(image_sha)" "$(image_rev | cut -d' ' -f2)" updating
+  init_run >/dev/null
+  assert_eq "$(backups '*')" 0
+  assert_eq "$(row)" "$(image_rev | sed 's/ \(.*\)/ \1 ok/')"
+}
+
+test_init_refuses_foreign_pending() {
+  init_fresh
+  set_row 3333333333333333333333333333333333333333 1 updating
+  init_try
+  [[ $INIT_RC -ne 0 ]]
+  assert_contains "$INIT_OUT" "did not finish"
+}
+
+test_init_lost_marker() {
+  init_fresh
+  sql_as_root "DROP TABLE auth.docker_revision"
+  init_run >/dev/null
+  assert_eq "$(backups "*-pre-upgrade-unknown-to-$(image_sha | cut -c1-7)")" 1
+  assert_eq "$(row)" "$(image_rev | sed 's/ \(.*\)/ \1 ok/')"
+}
+
+test_restore_brings_back_revision() {
+  init_fresh
+  set_row 1111111111111111111111111111111111111111 1 ok
+  local folder
+  folder="$(basename "$(backup now | tail -n 1)")"
+  init_run >/dev/null
+  assert_eq "$(row)" "$(image_rev | sed 's/ \(.*\)/ \1 ok/')"
+  backup restore "$folder" >/dev/null
+  assert_eq "$(row)" "1111111111111111111111111111111111111111 1 ok"
+}
+
+test_init_change_me_refused() {
+  compose up -d --wait db >/dev/null
+  DB_PASSWORD=change-me init_try
+  [[ $INIT_RC -ne 0 ]]
+  assert_contains "$INIT_OUT" DB_PASSWORD
+}
+
+test_init_bad_db_password_chars() {
+  compose up -d --wait db >/dev/null
+  DB_PASSWORD='a;b' init_try
+  [[ $INIT_RC -ne 0 ]]
+  assert_contains "$INIT_OUT" DB_PASSWORD
+}
+
+test_init_requires_external_address() {
+  compose up -d --wait db >/dev/null
+  EXTERNAL_ADDRESS='' init_try
+  [[ $INIT_RC -ne 0 ]]
+  assert_contains "$INIT_OUT" EXTERNAL_ADDRESS
+}
+
+test_init_rejects_bad_admin_user() {
+  init_fresh
+  ADMIN_USER="x';DROP TABLE account;--" init_try
+  [[ $INIT_RC -ne 0 ]]
+  assert_eq "$(sql_as_root "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='auth' AND table_name='account'")" 1
+}
+
+test_init_admin_password_removed() {
+  init_fresh
+  local before
+  before="$(sql_as_root "SELECT CONCAT(HEX(salt), HEX(verifier)) FROM auth.account WHERE username='TESTGM'")"
+  ADMIN_PASSWORD='' init_run >/dev/null
+  assert_eq "$(sql_as_root "SELECT CONCAT(HEX(salt), HEX(verifier)) FROM auth.account WHERE username='TESTGM'")" "$before"
+}
+
+test_init_admin_password_required() {
+  compose up -d --wait db >/dev/null
+  ADMIN_PASSWORD='' init_try
+  [[ $INIT_RC -ne 0 ]]
+  assert_contains "$INIT_OUT" ADMIN_PASSWORD
+}
+
+test_init_wrong_db_password_message() {
+  init_fresh
+  DB_PASSWORD=otherpass1 init_try
+  [[ $INIT_RC -ne 0 ]]
+  assert_contains "$INIT_OUT" "first start"
+}
+
+test_authserver_listens() {
+  init_fresh
+  compose up -d authserver >/dev/null
+  local i
+  for ((i = 0; i < 60; i++)); do
+    if bash -c '</dev/tcp/127.0.0.1/3724' 2>/dev/null; then return 0; fi
+    sleep 1
+  done
+  echo "authserver did not open port 3724 within 60 s" >&2
+  return 1
+}
+
 main() {
   local tests=("$@") t out rc
   if ((${#tests[@]} == 0)); then
