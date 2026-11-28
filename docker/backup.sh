@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Usage: backup.sh [loop|now|prune|restore <folder>|run <reason>]
+set -euo pipefail
+
+# shellcheck source=docker/lib.sh
+source /usr/local/bin/lib.sh
+
+BACKUP_ROOT=/backups
+KEEP_DAYS="${BACKUP_KEEP_DAYS:-7}"
+
+run_backup() {
+  local reason="$1" name tmp args
+  name="$(date -u +%Y%m%dT%H%M%SZ)-$reason"
+  tmp="$BACKUP_ROOT/.tmp-$name"
+  mapfile -t args < <(_db_args)
+  mkdir -p "$tmp"
+  if ! MYSQL_PWD="${DB_PASSWORD:-}" mariadb-dump "${args[@]}" --user=trinity \
+      --single-transaction --routines --triggers --add-drop-database \
+      --databases auth characters world | gzip >"$tmp/trinity.sql.gz" \
+    || ! gzip -t "$tmp/trinity.sql.gz" \
+    || [[ "$(gunzip -c "$tmp/trinity.sql.gz" | tail -n 1)" != "-- Dump completed"* ]]; then
+    rm -rf "$tmp"
+    die "The backup failed. Check that the database is running and that DB_PASSWORD is correct."
+  fi
+  mv "$tmp" "$BACKUP_ROOT/$name"
+  echo "$BACKUP_ROOT/$name"
+}
+
+prune() {
+  find "$BACKUP_ROOT" -maxdepth 1 -type d -name '*-daily' -mtime "+$KEEP_DAYS" -exec rm -rf {} +
+  find "$BACKUP_ROOT" -maxdepth 1 -type d -name '.tmp-*' -mtime +1 -exec rm -rf {} +
+}
+
+restore() {
+  local folder="${1:-}"
+  [[ -n $folder && -f "$BACKUP_ROOT/$folder/trinity.sql.gz" ]] \
+    || die "Backup not found. Pass the name of a folder inside the backups directory."
+  local args
+  mapfile -t args < <(_db_args)
+  gunzip -c "$BACKUP_ROOT/$folder/trinity.sql.gz" \
+    | MYSQL_PWD="${DB_PASSWORD:-}" mariadb "${args[@]}" --user=trinity \
+    || die "The restore failed. Check that the database is running and that DB_PASSWORD is correct."
+  echo "Restored $folder. Set TC_IMAGE_TAG to the tag that made this backup, then run docker compose up -d."
+}
+
+loop() {
+  if [[ "${BACKUP_ENABLED:-1}" == 0 ]]; then
+    log "Backups are disabled (BACKUP_ENABLED=0)."
+    exec sleep infinity
+  fi
+  while true; do
+    if [[ -z "$(find "$BACKUP_ROOT" -maxdepth 1 -type d -name '*-daily' -mmin -1440 -print -quit)" ]]; then
+      # A failed dump must not stop the loop; the next hour retries.
+      run_backup daily >/dev/null && prune || true
+    fi
+    sleep 3600
+  done
+}
+
+case "${1:-loop}" in
+  run)     run_backup "${2:?reason required}" ;;
+  now)     run_backup manual && prune ;;
+  prune)   prune ;;
+  restore) restore "${2:-}" ;;
+  loop)    loop ;;
+  *)       die "Usage: backup.sh [loop|now|prune|restore <folder>]" ;;
+esac
