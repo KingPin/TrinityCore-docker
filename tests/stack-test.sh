@@ -24,7 +24,7 @@ backup_setup() {
   compose up -d --wait db >/dev/null
   sql_as_root "CREATE DATABASE auth; CREATE DATABASE characters; CREATE DATABASE world;
     CREATE USER 'trinity'@'%' IDENTIFIED BY '$(grep '^DB_PASSWORD=' tests/test.env | cut -d= -f2-)';
-    GRANT PROCESS ON *.* TO 'trinity'@'%'; GRANT ALL ON auth.* TO 'trinity'@'%'; GRANT ALL ON characters.* TO 'trinity'@'%'; GRANT ALL ON world.* TO 'trinity'@'%';
+    GRANT ALL ON auth.* TO 'trinity'@'%'; GRANT ALL ON characters.* TO 'trinity'@'%'; GRANT ALL ON world.* TO 'trinity'@'%';
     CREATE TABLE auth.account (id INT);"
 }
 backup() { compose run --rm --no-deps -T backup "$@"; }
@@ -152,6 +152,7 @@ backups() { find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -name "$1" | wc -l; }
 
 test_init_fresh() {
   compose up -d --wait db >/dev/null
+  docker run --rm -v "$BACKUP_DIR:/x" alpine find /x -mindepth 1 -delete
   init_run >/dev/null
   assert_eq "$(sql_as_root "SELECT CONCAT(a.username, ' ', x.SecurityLevel, ' ', x.RealmID) FROM auth.account a JOIN auth.account_access x ON x.AccountID=a.id")" "TESTGM 3 -1"
   assert_eq "$(sql_as_root "SELECT CONCAT_WS(' ', name, address, localAddress, port) FROM auth.realmlist WHERE id=1")" "TestRealm 10.0.0.5 10.0.0.5 8085"

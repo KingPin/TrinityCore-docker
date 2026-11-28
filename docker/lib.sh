@@ -29,7 +29,7 @@ db_root_query() {
   MYSQL_PWD="${DB_ROOT_PASSWORD:-}" mariadb -N -B "${args[@]}" --user=root -e "$1"
 }
 
-# Needs the PROCESS grant (init sets it); without it only the own thread is visible.
+# A user without PROCESS still sees all threads of its own account.
 require_servers_stopped() {
   local n
   n="$(db_query "SELECT COUNT(*) FROM information_schema.processlist WHERE user='trinity' AND id<>CONNECTION_ID()")"

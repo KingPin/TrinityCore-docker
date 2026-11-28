@@ -47,8 +47,7 @@ CREATE DATABASE IF NOT EXISTS world CHARACTER SET utf8mb4 COLLATE utf8mb4_unicod
 CREATE USER IF NOT EXISTS 'trinity'@'%' IDENTIFIED BY '$DB_PASSWORD';
 GRANT ALL PRIVILEGES ON auth.* TO 'trinity'@'%';
 GRANT ALL PRIVILEGES ON characters.* TO 'trinity'@'%';
-GRANT ALL PRIVILEGES ON world.* TO 'trinity'@'%';
-GRANT PROCESS ON *.* TO 'trinity'@'%';"
+GRANT ALL PRIVILEGES ON world.* TO 'trinity'@'%';"
   db_root_query "$sql" || die "Cannot set up the databases as root. Check DB_ROOT_PASSWORD."
 fi
 db_query 'SELECT 1' >/dev/null 2>&1 \
@@ -103,7 +102,9 @@ if [[ $run_updater -eq 1 ]]; then
   log "Applying database updates. A fresh install takes several minutes."
   [[ $tables -eq 0 ]] && touch /logs/.init-fresh-in-progress
   (cd /opt/trinitycore/bin && TC_UPDATES_ENABLE_DATABASES=7 worldserver --update-databases-only) \
-    || die "The database update failed. Read the lines above, fix the cause, then run docker compose up -d again."
+    || { [[ $tables -eq 0 ]] \
+      && die "The first database setup failed. Read the lines above, then remove the database volume and start again (see docs/troubleshooting.md)."; \
+         die "The database update failed. Read the lines above, fix the cause, then run docker compose up -d again."; }
   # --- 5. Record the revision ----------------------------------------------
   set_marker ok
 fi
