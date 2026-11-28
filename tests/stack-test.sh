@@ -301,6 +301,67 @@ test_authserver_listens() {
   return 1
 }
 
+# Run extract with the stub tools. WOW is a temp dir with Data/; extra args are compose run options.
+WOW=""
+extract() {
+  [[ -n "$WOW" ]] || { WOW="$(mktemp -d)"; mkdir "$WOW/Data"; }
+  WOW_CLIENT_DIR="$WOW" compose run --rm -T -e TC_BIN_DIR=/stubs -v "$PWD/tests/fake-tools:/stubs:ro" "$@" extract
+}
+# Run a shell command against the extract data volume as root.
+data_sh() { compose run --rm --no-deps -T --entrypoint sh extract -c "$1"; }
+
+test_extract_runs_all_steps() {
+  extract >/dev/null 2>&1
+  assert_eq "$(data_sh 'cat /data/calls.log')" "mapextractor -i /wow -o /data
+vmap4extractor -d /wow
+vmap4assembler Buildings vmaps
+mmaps_generator --threads $(nproc)"
+  data_sh 'cd /data && test -e .done-maps && test -e .done-vmaps-extract && test -e .done-vmaps-assemble && test -e .done-mmaps && ! test -e Buildings'
+}
+
+test_extract_resumes() {
+  local rc=0
+  extract -e FAIL_STEP=vmap4assembler >/dev/null 2>&1 || rc=$?
+  ((rc != 0)) || { echo "first run should fail" >&2; return 1; }
+  data_sh 'rm /data/calls.log'
+  extract >/dev/null 2>&1
+  assert_eq "$(data_sh 'cut -d" " -f1 /data/calls.log' | tr '\n' ' ')" "vmap4assembler mmaps_generator "
+}
+
+test_extract_clears_buildings() {
+  data_sh 'mkdir -p /data/Buildings && touch /data/Buildings/stale /data/.done-maps'
+  extract >/dev/null 2>&1
+}
+
+test_extract_empty_output() {
+  local out rc=0
+  out="$(extract -e EMPTY_STEP=mapextractor 2>&1)" || rc=$?
+  ((rc != 0)) || { echo "run should fail" >&2; return 1; }
+  assert_contains "$out" maps
+  data_sh '! test -e /data/.done-maps'
+}
+
+test_extract_skip_mmaps() {
+  extract -e SKIP_MMAPS=1 >/dev/null 2>&1
+  assert_eq "$(data_sh 'grep -c mmaps_generator /data/calls.log || true')" 0
+}
+
+test_extract_force() {
+  extract >/dev/null 2>&1
+  data_sh 'touch /data/mmaps/stale; rm /data/calls.log'
+  extract -e FORCE=1 >/dev/null 2>&1
+  assert_eq "$(data_sh 'cut -d" " -f1 /data/calls.log' | tr '\n' ' ')" "mapextractor vmap4extractor vmap4assembler mmaps_generator "
+  data_sh '! test -e /data/mmaps/stale'
+}
+
+test_extract_no_client() {
+  WOW="$(mktemp -d)"
+  local out rc=0
+  out="$(extract 2>&1)" || rc=$?
+  ((rc != 0)) || { echo "run should fail" >&2; return 1; }
+  assert_contains "$out" WOW_CLIENT_DIR
+}
+
 main() {
   local tests=("$@") t out rc
   if ((${#tests[@]} == 0)); then

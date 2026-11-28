@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Test stub for vmap4extractor; see tests/stack-test.sh.
+set -euo pipefail
+echo "vmap4extractor $*" >>/data/calls.log
+[[ "${FAIL_STEP:-}" == "vmap4extractor" ]] && exit 1
+[[ "$*" == "-d /wow" ]] || exit 1
+if [[ -n "$(ls -A Buildings 2>/dev/null)" ]]; then exit 1; fi
+[[ "${EMPTY_STEP:-}" == "vmap4extractor" ]] && exit 0
+mkdir -p Buildings
+touch Buildings/x

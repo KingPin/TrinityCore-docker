@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Test stub for mmaps_generator; see tests/stack-test.sh.
+set -euo pipefail
+echo "mmaps_generator $*" >>/data/calls.log
+[[ "${FAIL_STEP:-}" == "mmaps_generator" ]] && exit 1
+[[ "${EMPTY_STEP:-}" == "mmaps_generator" ]] && exit 0
+mkdir -p mmaps
+touch mmaps/x
