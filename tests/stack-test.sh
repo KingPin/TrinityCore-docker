@@ -6,7 +6,12 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 export TC_IMAGE="${TC_IMAGE:-trinitycore}"
 export TC_IMAGE_TAG="${TC_IMAGE_TAG:-test}"
+# Containers must run as the host user so the host can read what they write. PUID cannot be 0.
+PUID="$(id -u)" PGID="$(id -g)"
+((PUID != 0)) || { PUID=1000 PGID=1000; }
+export PUID PGID
 BACKUP_DIR="$(mktemp -d)"
+chmod 755 "$BACKUP_DIR"
 export BACKUP_DIR
 FAILED=0
 
@@ -19,7 +24,7 @@ backup_setup() {
   compose up -d --wait db >/dev/null
   sql_as_root "CREATE DATABASE auth; CREATE DATABASE characters; CREATE DATABASE world;
     CREATE USER 'trinity'@'%' IDENTIFIED BY '$(grep '^DB_PASSWORD=' tests/test.env | cut -d= -f2-)';
-    GRANT ALL ON auth.* TO 'trinity'@'%'; GRANT ALL ON characters.* TO 'trinity'@'%'; GRANT ALL ON world.* TO 'trinity'@'%';
+    GRANT PROCESS ON *.* TO 'trinity'@'%'; GRANT ALL ON auth.* TO 'trinity'@'%'; GRANT ALL ON characters.* TO 'trinity'@'%'; GRANT ALL ON world.* TO 'trinity'@'%';
     CREATE TABLE auth.account (id INT);"
 }
 backup() { compose run --rm --no-deps -T backup "$@"; }
@@ -33,9 +38,12 @@ trap cleanup EXIT
 config_json() { COMPOSE_PROFILES=db,tools compose config --format json; }
 
 test_compose_config() {
-  env -u TC_IMAGE -u TC_IMAGE_TAG docker compose --env-file .env.example config -q
+  env -u TC_IMAGE -u TC_IMAGE_TAG DB_PASSWORD=x docker compose --env-file .env.example config -q
   compose config -q
   local out
+  # .env.example ships empty passwords, so Compose must stop until the user sets DB_PASSWORD.
+  out="$(env -u TC_IMAGE -u TC_IMAGE_TAG -u DB_PASSWORD docker compose --env-file .env.example config -q 2>&1)" && { echo "example config passed without DB_PASSWORD" >&2; return 1; }
+  assert_contains "$out" DB_PASSWORD
   out="$(env -u TC_IMAGE_TAG docker compose --env-file tests/test.env config -q 2>&1)" && { echo "config passed without TC_IMAGE_TAG" >&2; return 1; }
   assert_contains "$out" TC_IMAGE_TAG
   local json
@@ -190,9 +198,12 @@ test_init_upgrade_backup() {
 test_init_refuses_downgrade() {
   init_fresh
   set_row 2222222222222222222222222222222222222222 9999999999 ok
+  mkdir "$BACKUP_DIR/20200101T000000Z-pre-upgrade-1111111-to-2222222"
   init_try
   [[ $INIT_RC -ne 0 ]]
   assert_contains "$INIT_OUT" docs/upgrade.md
+  assert_contains "$INIT_OUT" "restore the backup 20200101T000000Z-pre-upgrade-1111111-to-2222222."
+  [[ $INIT_OUT != */backups/2020* ]] || { echo "message names a path, not a folder" >&2; return 1; }
   assert_eq "$(row)" "2222222222222222222222222222222222222222 9999999999 ok"
 }
 
@@ -289,6 +300,62 @@ test_init_wrong_db_password_message() {
   assert_contains "$INIT_OUT" "first start"
 }
 
+# Start authserver and wait until it holds a database connection.
+authserver_up() {
+  compose up -d --no-deps authserver >/dev/null
+  local i
+  for ((i = 0; i < 60; i++)); do
+    [[ "$(sql_as_root "SELECT COUNT(*) FROM information_schema.processlist WHERE user='trinity'")" -gt 0 ]] && return 0
+    sleep 1
+  done
+  echo "authserver did not connect to the database within 60 s" >&2
+  return 1
+}
+
+test_restore_refused_with_servers_up() {
+  init_fresh
+  local folder
+  folder="$(basename "$(backup now | tail -n 1)")"
+  authserver_up
+  local rc=0 out
+  out="$(backup restore "$folder" 2>&1)" || rc=$?
+  [[ $rc -ne 0 ]]
+  assert_contains "$out" "Stop the servers first"
+  # init refuses to run the updater under a live server, and makes no backup.
+  set_row 1111111111111111111111111111111111111111 1 ok
+  init_try
+  [[ $INIT_RC -ne 0 ]]
+  assert_contains "$INIT_OUT" "Stop the servers first"
+  assert_eq "$(backups '*-pre-upgrade-*')" 0
+}
+
+test_init_interrupted_first_install() {
+  compose up -d --wait db >/dev/null
+  sql_as_root "CREATE DATABASE world; CREATE TABLE world.half (id INT)"
+  compose run --rm --no-deps -T --entrypoint sh init -c 'touch /logs/.init-fresh-in-progress'
+  init_try
+  [[ $INIT_RC -ne 0 ]]
+  assert_contains "$INIT_OUT" docs/troubleshooting.md
+  assert_contains "$INIT_OUT" "interrupted"
+}
+
+test_init_admin_hash_failure() {
+  init_fresh
+  local stub rc=0 out
+  stub="$(mktemp)"
+  printf '#!/bin/sh\nexit 1\n' >"$stub"
+  chmod 755 "$stub"
+  out="$(ADMIN_USER=other compose run --rm --no-deps -T -v "$stub:/opt/trinitycore/bin/tc-account:ro" init 2>&1)" || rc=$?
+  rm -f "$stub"
+  [[ $rc -ne 0 ]]
+  assert_contains "$out" "password hash"
+}
+
+test_init_creates_realmcharacters() {
+  init_fresh
+  assert_eq "$(sql_as_root "SELECT COUNT(*) FROM auth.realmcharacters r JOIN auth.account a ON a.id=r.acctid WHERE a.username='TESTGM'")" 1
+}
+
 test_authserver_listens() {
   init_fresh
   compose up -d authserver >/dev/null
@@ -304,7 +371,7 @@ test_authserver_listens() {
 # Run extract with the stub tools. WOW is a temp dir with Data/; extra args are compose run options.
 WOW=""
 extract() {
-  [[ -n "$WOW" ]] || { WOW="$(mktemp -d)"; mkdir "$WOW/Data"; }
+  [[ -n "$WOW" ]] || { WOW="$(mktemp -d)"; chmod 755 "$WOW"; mkdir "$WOW/Data"; }
   WOW_CLIENT_DIR="$WOW" compose run --rm -T -e TC_BIN_DIR=/stubs -v "$PWD/tests/fake-tools:/stubs:ro" "$@" extract
 }
 # Run a shell command against the extract data volume as root.
@@ -356,6 +423,7 @@ test_extract_force() {
 
 test_extract_no_client() {
   WOW="$(mktemp -d)"
+  chmod 755 "$WOW"
   local out rc=0
   out="$(extract 2>&1)" || rc=$?
   ((rc != 0)) || { echo "run should fail" >&2; return 1; }
