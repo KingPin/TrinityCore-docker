@@ -12,7 +12,9 @@ You do not build anything. You pull an image, fill in a `.env` file, and start i
 ## Quickstart
 
 1. Create a folder and open it: `mkdir trinitycore && cd trinitycore`.
-2. Download `docker-compose.yml` and `.env.example` from this repository into the folder.
+2. Download the two files:
+   `curl -fsSLO https://raw.githubusercontent.com/KingPin/TrinityCore-docker/main/docker-compose.yml`
+   `curl -fsSLO https://raw.githubusercontent.com/KingPin/TrinityCore-docker/main/.env.example`
 3. Copy the example: `cp .env.example .env`.
 4. Edit `.env`:
    - Set `DB_PASSWORD` and `DB_ROOT_PASSWORD` to new passwords.
@@ -34,7 +36,7 @@ You do not build anything. You pull an image, fill in a `.env` file, and start i
 
 ## Server console
 
-1. Run `docker attach <container>`. Find the name with `docker compose ps`.
+1. Run `docker compose attach worldserver`.
 2. Type worldserver commands, for example `account create NAME PASSWORD`.
 3. Detach with Ctrl-P then Ctrl-Q. Do not press Ctrl-C. Ctrl-C stops the server.
 

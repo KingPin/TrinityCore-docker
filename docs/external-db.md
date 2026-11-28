@@ -14,7 +14,7 @@ By default Compose starts a MariaDB container. You can use your own server inste
 3. Set `DB_PASSWORD`. Use only these characters: letters, digits and `. _ ~ ! @ % ^ * + = , : -`. Spaces and quotes are not allowed.
 4. Choose how the databases are made.
    - Let init make them. Set `DB_ROOT_PASSWORD` to the root password of your server. Init creates the databases `auth`, `characters` and `world`, and the user `trinity`.
-   - Make them yourself. Leave `DB_ROOT_PASSWORD` empty and run the SQL below as an admin.
+   - Make them yourself. Set `DB_ROOT_PASSWORD=` explicitly empty in `.env` and run the SQL below as an admin.
 5. Start: `docker compose up -d`.
 
 ## SQL for pre-created databases
