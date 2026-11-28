@@ -173,7 +173,7 @@ test_init_idempotent() {
   local salt
   salt="$(sql_as_root "SELECT HEX(salt) FROM auth.account WHERE username='TESTGM'")"
   # ClearOnlineAccounts only touches accounts that have a realmcharacters row.
-  sql_as_root "INSERT INTO auth.realmcharacters (realmid, acctid, numchars) SELECT 1, id, 1 FROM auth.account WHERE username='TESTGM';
+  sql_as_root "REPLACE INTO auth.realmcharacters (realmid, acctid, numchars) SELECT 1, id, 1 FROM auth.account WHERE username='TESTGM';
     UPDATE auth.account SET online=1 WHERE username='TESTGM'"
   init_run >/dev/null
   assert_eq "$(sql_as_root "SELECT online FROM auth.account WHERE username='TESTGM'")" 1
@@ -183,7 +183,7 @@ test_init_idempotent() {
 
 test_init_upgrade_backup() {
   init_fresh
-  sql_as_root "INSERT INTO auth.realmcharacters (realmid, acctid, numchars) SELECT 1, id, 1 FROM auth.account WHERE username='TESTGM';
+  sql_as_root "REPLACE INTO auth.realmcharacters (realmid, acctid, numchars) SELECT 1, id, 1 FROM auth.account WHERE username='TESTGM';
     UPDATE auth.account SET online=1 WHERE username='TESTGM'"
   set_row 1111111111111111111111111111111111111111 1 ok
   init_run >/dev/null
