@@ -1,0 +1,6 @@
+.git
+docs
+backups
+.env
+build
+tests
