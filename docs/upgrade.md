@@ -23,8 +23,13 @@ Packaging rebuilds of the same upstream version end in `-r2`, `-r3` and so on. T
 
 Init prints one sentence and exits. Two cases exist.
 
-- It says an upgrade did not finish. Start the tag it names again, or restore the pre-upgrade backup.
+- It says an upgrade did not finish. Start the image it names again, or restore the pre-upgrade backup.
 - It says the database is newer than the image. You tried to go back to an older tag. Set `TC_IMAGE_TAG` to the newer tag again, or restore the backup it names.
+
+The messages name an image by a short commit (the first 7 characters of its upstream commit), not by a tag.
+To see the commit of an image, run:
+`docker image inspect <image> --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'`
+Compare the first 7 characters with the commit in the message to find the matching tag.
 
 To restore, follow [Backup and restore](backup-restore.md).
 

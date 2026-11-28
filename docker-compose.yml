@@ -76,6 +76,7 @@ services:
     stdin_open: true
     tty: true
     restart: unless-stopped
+    stop_grace_period: 60s
     environment:
       <<: *db-env
       TC_CONSOLE_ENABLE: "1"
@@ -92,6 +93,7 @@ services:
     <<: *tc
     entrypoint: ["/usr/local/bin/entrypoint.sh", "backup"]
     command: ["loop"]
+    init: true
     restart: unless-stopped
     environment:
       <<: *db-env

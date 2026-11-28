@@ -18,6 +18,7 @@ You do not build anything. You pull an image, fill in a `.env` file, and start i
 3. Copy the example: `cp .env.example .env`.
 4. Edit `.env`:
    - Set `DB_PASSWORD` and `DB_ROOT_PASSWORD` to new passwords.
+   - Set `PUID` and `PGID` to the output of `id -u` and `id -g`. Then you can read `./backups`.
    - Set `EXTERNAL_ADDRESS` to the IP address or name your players use to reach this host.
    - Set `WOW_CLIENT_DIR` to your WoW client folder.
    - Set `ADMIN_USER` and `ADMIN_PASSWORD` to create your first game master account.
