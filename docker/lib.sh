@@ -29,6 +29,13 @@ db_root_query() {
   MYSQL_PWD="${DB_ROOT_PASSWORD:-}" mariadb -N -B "${args[@]}" --user=root -e "$1"
 }
 
+# Needs the PROCESS grant (init sets it); without it only the own thread is visible.
+require_servers_stopped() {
+  local n
+  n="$(db_query "SELECT COUNT(*) FROM information_schema.processlist WHERE user='trinity' AND id<>CONNECTION_ID()")"
+  [[ $n -eq 0 ]] || die "Stop the servers first: docker compose stop authserver worldserver."
+}
+
 # Ping exits 0 once the server answers, even if access is denied.
 wait_for_db() {
   local args i

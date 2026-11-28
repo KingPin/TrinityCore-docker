@@ -39,6 +39,7 @@ restore() {
     || die "Backup not found. Pass the name of a folder inside the backups directory."
   local args
   mapfile -t args < <(_db_args)
+  require_servers_stopped
   gunzip -c "$BACKUP_ROOT/$folder/trinity.sql.gz" \
     | MYSQL_PWD="${DB_PASSWORD:-}" mariadb "${args[@]}" --user=trinity \
     || die "The restore failed. Check that the database is running and that DB_PASSWORD is correct."

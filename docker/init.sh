@@ -47,7 +47,8 @@ CREATE DATABASE IF NOT EXISTS world CHARACTER SET utf8mb4 COLLATE utf8mb4_unicod
 CREATE USER IF NOT EXISTS 'trinity'@'%' IDENTIFIED BY '$DB_PASSWORD';
 GRANT ALL PRIVILEGES ON auth.* TO 'trinity'@'%';
 GRANT ALL PRIVILEGES ON characters.* TO 'trinity'@'%';
-GRANT ALL PRIVILEGES ON world.* TO 'trinity'@'%';"
+GRANT ALL PRIVILEGES ON world.* TO 'trinity'@'%';
+GRANT PROCESS ON *.* TO 'trinity'@'%';"
   db_root_query "$sql" || die "Cannot set up the databases as root. Check DB_ROOT_PASSWORD."
 fi
 db_query 'SELECT 1' >/dev/null 2>&1 \
@@ -71,20 +72,26 @@ if [[ $tables -gt 0 ]]; then
   fi
 fi
 
+if [[ $tables -gt 0 && -z $row_state && -e /logs/.init-fresh-in-progress ]]; then
+  die "The first database setup was interrupted. Remove the database volume and start again (see docs/troubleshooting.md)."
+fi
+
 run_updater=1
 if [[ $tables -eq 0 ]]; then
   log "Fresh database. Creating it from the image."
 elif [[ $row_state == updating && $row_rev == "$IMG_REV" ]]; then
   log "A previous run of this image did not finish. Continuing."
+  require_servers_stopped
 elif [[ $row_state == updating ]]; then
   die "An upgrade to $(short "$row_rev") did not finish. Start that image tag again, or restore the pre-upgrade backup (see docs/upgrade.md)."
 elif [[ $row_state == ok && $row_rev == "$IMG_REV" ]]; then
   log "Database is up to date."
   run_updater=0
 else
+  require_servers_stopped
   if [[ -n $row_date && $row_date -gt $IMG_DATE && $ALLOW_DOWNGRADE != 1 ]]; then
     newest="$(find /backups -maxdepth 1 -type d -name "*-pre-upgrade-*-to-$(short "$row_rev")" 2>/dev/null | sort | tail -n 1)"
-    die "The database belongs to a newer image ($(short "$row_rev")) than this one ($(short "$IMG_REV")). Start the newer image tag again${newest:+, or restore the backup $newest}. To downgrade anyway, set ALLOW_DOWNGRADE=1 (see docs/upgrade.md)."
+    die "The database belongs to a newer image ($(short "$row_rev")) than this one ($(short "$IMG_REV")). Start the newer image tag again${newest:+, or restore the backup ${newest##*/}}. To downgrade anyway, set ALLOW_DOWNGRADE=1 (see docs/upgrade.md)."
   fi
   backup.sh run "pre-upgrade-$([[ -n $row_rev ]] && short "$row_rev" || echo unknown)-to-$(short "$IMG_REV")" >/dev/null \
     || die "The pre-upgrade backup failed, so the upgrade did not start. Check free disk space in the backups directory."
@@ -94,11 +101,13 @@ fi
 if [[ $run_updater -eq 1 ]]; then
   # --- 4. Apply updates (creates the schemas on a fresh database) ----------
   log "Applying database updates. A fresh install takes several minutes."
+  [[ $tables -eq 0 ]] && touch /logs/.init-fresh-in-progress
   (cd /opt/trinitycore/bin && TC_UPDATES_ENABLE_DATABASES=7 worldserver --update-databases-only) \
     || die "The database update failed. Read the lines above, fix the cause, then run docker compose up -d again."
   # --- 5. Record the revision ----------------------------------------------
   set_marker ok
 fi
+rm -f /logs/.init-fresh-in-progress
 
 # --- 6. Realm entry ---------------------------------------------------------
 db_query "UPDATE auth.realmlist SET name='$REALM_NAME', address='$EXTERNAL_ADDRESS', localAddress='$LOCAL_ADDRESS', port=8085 WHERE id=1"
@@ -110,10 +119,13 @@ if [[ -n $ADMIN_USER ]]; then
     log "Account ${ADMIN_USER^^} exists, not changed."
   else
     [[ -n $ADMIN_PASSWORD ]] || die "Set ADMIN_PASSWORD to create ADMIN_USER."
-    read -r salt verifier < <(tc-account "$ADMIN_USER" "$ADMIN_PASSWORD")
+    hash="$(tc-account "$ADMIN_USER" "$ADMIN_PASSWORD")" && [[ -n $hash ]] || die "Cannot compute the admin account password hash."
+    read -r salt verifier <<<"$hash"
     db_query "INSERT INTO auth.account (username, salt, verifier, expansion) VALUES (UPPER('$ADMIN_USER'), UNHEX('$salt'), UNHEX('$verifier'), 2);
       INSERT INTO auth.account_access (AccountID, SecurityLevel, RealmID, Comment)
-        SELECT id, 3, -1, 'created by init' FROM auth.account WHERE username=UPPER('$ADMIN_USER')"
+        SELECT id, 3, -1, 'created by init' FROM auth.account WHERE username=UPPER('$ADMIN_USER');
+      INSERT INTO auth.realmcharacters (realmid, acctid, numchars)
+        SELECT realmlist.id, account.id, 0 FROM auth.realmlist, auth.account WHERE account.username=UPPER('$ADMIN_USER')"
     log "Created account ${ADMIN_USER^^}. Remove ADMIN_PASSWORD from .env now."
   fi
 fi
