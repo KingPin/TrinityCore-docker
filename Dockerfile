@@ -26,7 +26,8 @@ RUN if [ -n "$TC_REVISION" ] && [ "$TC_REVISION" != "$(git -C /src rev-parse HEA
 RUN --mount=type=secret,id=github_token \
     set -eu; \
     cd /src; \
-    TDB_TAG=$(git describe --tags --abbrev=0 --match 'TDB335.*'); \
+    TDB_TAG=$(git describe --tags --abbrev=0 --match 'TDB335.*') \
+      || { echo "No TDB335.* tag is reachable from TC_REF $TC_REF on branch $TC_BRANCH. Set TC_BRANCH/TC_REF to a 3.3.5 ref." >&2; exit 1; }; \
     API="https://api.github.com/repos/TrinityCore/TrinityCore/releases/tags/$TDB_TAG"; \
     AUTH=""; [ -s /run/secrets/github_token ] && AUTH="Authorization: Bearer $(cat /run/secrets/github_token)"; \
     ASSET=$(curl -fsSL ${AUTH:+-H "$AUTH"} "$API" | jq -r '[.assets[].name | select(test("^TDB_full_world_.*\\.7z$"))][0] // empty') \
@@ -46,7 +47,7 @@ RUN --mount=type=secret,id=github_token \
 
 RUN --mount=type=cache,target=/ccache \
     cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/trinitycore \
-      -DMYSQL_INCLUDE_DIR=/usr/include/mariadb -DMYSQL_LIBRARY=/usr/lib/x86_64-linux-gnu/libmariadb.so \
+      -DMYSQL_INCLUDE_DIR=/usr/include/mariadb -DMYSQL_LIBRARY=/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)/libmariadb.so \
       -DSERVERS=1 -DTOOLS=1 -DSCRIPTS=static -DWITH_WARNINGS=0 \
       -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
     && cmake --build /build -j"${BUILD_JOBS:-$(nproc)}" \
