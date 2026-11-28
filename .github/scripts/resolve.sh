@@ -46,7 +46,7 @@ ymd() { date -u -d "@$1" +%Y%m%d; }
 build() {
   local ref=$1 sha=$2 unix=$3 push=$4; shift 4
   printf '%s\n' "$@" | jq -R . | jq -sc --arg ref "$ref" --arg sha "$sha" --argjson unix "$unix" --argjson push "$push" \
-    '{id: .[0], ref: $ref, revision: $sha, date: ($unix | tostring), tags: ., push: $push}'
+    '{id: .[0], ref: $ref, revision: $sha, date: ($unix | tostring), version: .[-1], tags: ., push: $push}'
 }
 
 builds=()
@@ -69,6 +69,8 @@ case "$EVENT" in
     case "$status" in behind | identical) ;; *) die "Ref $ref is not in upstream $BRANCH history. Use a commit or tag on $BRANCH." ;; esac
     read -r sha unix < <(commit_info "$ref")
     if [ -n "${INPUT_TAG:-}" ]; then
+      [[ $INPUT_TAG =~ ^3\.3\.5-[A-Za-z0-9._-]+$ ]] || die "Tag $INPUT_TAG is not allowed. Use the form 3.3.5-<letters, digits, dot, dash>."
+      [ "$INPUT_TAG" != "$BRANCH-edge" ] || die "Tag $BRANCH-edge is reserved for the scheduled edge build. Pick another tag."
       tags=("$INPUT_TAG")
     elif [[ $ref =~ ^TDB335\.[0-9]+$ ]]; then
       tags=("$BRANCH-$ref")
@@ -102,5 +104,6 @@ else
     echo "builds=$builds_json"
     echo "pushes=$pushes_json"
     echo "platforms=$PLATFORMS"
+    echo "platform_count=$(jq length <<<"$PLATFORMS")"
   } >>"$GITHUB_OUTPUT"
 fi
