@@ -32,7 +32,8 @@ db_root_query() {
 # A user without PROCESS still sees all threads of its own account.
 require_servers_stopped() {
   local n
-  n="$(db_query "SELECT COUNT(*) FROM information_schema.processlist WHERE user='trinity' AND id<>CONNECTION_ID()")"
+  n="$(db_query "SELECT COUNT(*) FROM information_schema.processlist WHERE user='trinity' AND id<>CONNECTION_ID()")" \
+    || die "Cannot check whether the servers are running. Check that the database is running and that DB_PASSWORD is correct."
   [[ $n -eq 0 ]] || die "Stop the servers first: docker compose stop authserver worldserver."
 }
 

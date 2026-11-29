@@ -135,6 +135,16 @@ test_backup_restore() {
   assert_eq "$(sql_as_trinity "SHOW TABLES FROM auth LIKE 'newer'")" ""
 }
 
+test_restore_wrong_db_password() {
+  backup_setup
+  mkdir "$BACKUP_DIR/x"
+  echo | gzip >"$BACKUP_DIR/x/trinity.sql.gz"
+  local out rc=0
+  out="$(DB_PASSWORD=wrong backup restore x 2>&1)" || rc=$?
+  ((rc != 0)) || { echo "restore should fail" >&2; return 1; }
+  assert_contains "$out" "Cannot check whether the servers are running"
+}
+
 test_backup_failure_leaves_nothing() {
   backup_setup
   local rc=0
