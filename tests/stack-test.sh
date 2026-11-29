@@ -306,6 +306,7 @@ test_init_rejects_bad_admin_user() {
   init_fresh
   ADMIN_USER="x';DROP TABLE account;--" init_try
   [[ $INIT_RC -ne 0 ]]
+  assert_contains "$INIT_OUT" "ADMIN_USER must be"
   assert_eq "$(sql_as_root "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='auth' AND table_name='account'")" 1
 }
 
@@ -413,7 +414,7 @@ test_extract_runs_all_steps() {
   assert_eq "$(data_sh 'cat /data/calls.log')" "mapextractor -i /wow -o /data
 vmap4extractor -d /wow
 vmap4assembler Buildings vmaps
-mmaps_generator --threads $(nproc)"
+mmaps_generator --threads $(data_sh nproc)"
   data_sh 'cd /data && test -e .done-maps && test -e .done-vmaps-extract && test -e .done-vmaps-assemble && test -e .done-mmaps && ! test -e Buildings'
 }
 
@@ -435,7 +436,7 @@ test_extract_empty_output() {
   local out rc=0
   out="$(extract -e EMPTY_STEP=mapextractor 2>&1)" || rc=$?
   ((rc != 0)) || { echo "run should fail" >&2; return 1; }
-  assert_contains "$out" maps
+  assert_contains "$out" "maps produced no output"
   data_sh '! test -e /data/.done-maps'
 }
 
@@ -471,7 +472,7 @@ test_extract_no_client() {
 main() {
   local tests=("$@") t out rc
   if ((${#tests[@]} == 0)); then
-    mapfile -t tests < <(grep -oE '^test_[A-Za-z0-9_]+' "${BASH_SOURCE[0]}")
+    mapfile -t tests < <(sed -nE 's/^(test_[A-Za-z0-9_]+)\(\).*/\1/p' "${BASH_SOURCE[0]}")
   fi
   for t in "${tests[@]}"; do
     reset
