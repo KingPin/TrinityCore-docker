@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Test stub for mapextractor; see tests/stack-test.sh.
+set -euo pipefail
+echo "mapextractor $*" >>/data/calls.log
+[[ "${FAIL_STEP:-}" == "mapextractor" ]] && exit 1
+[[ "$*" == "-i /wow -o /data" ]] || exit 1
+[[ "${EMPTY_STEP:-}" == "mapextractor" ]] && exit 0
+mkdir -p dbc maps Cameras
+touch dbc/x maps/x Cameras/x

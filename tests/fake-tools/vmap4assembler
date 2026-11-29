@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Test stub for vmap4assembler; see tests/stack-test.sh.
+set -euo pipefail
+echo "vmap4assembler $*" >>/data/calls.log
+[[ "${FAIL_STEP:-}" == "vmap4assembler" ]] && exit 1
+[[ "${EMPTY_STEP:-}" == "vmap4assembler" ]] && exit 0
+mkdir -p vmaps
+touch vmaps/x

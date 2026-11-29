@@ -1,0 +1,206 @@
+name: build
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Upstream 3.3.5 commit SHA or TDB335.N tag to build
+        required: true
+      tag:
+        description: Image tag override (optional)
+        required: false
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# Only pull requests cancel each other. Every other run keeps its own group.
+concurrency:
+  group: build-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: ghcr.io/kingpin/trinitycore
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      builds: ${{ steps.resolve.outputs.builds }}
+      pushes: ${{ steps.resolve.outputs.pushes }}
+      platforms: ${{ steps.resolve.outputs.platforms }}
+      platform_count: ${{ steps.resolve.outputs.platform_count }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: resolve
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_REF: ${{ inputs.ref }}
+          INPUT_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash .github/scripts/resolve.sh
+
+  build:
+    needs: resolve
+    if: needs.resolve.outputs.builds != '[]'
+    name: build ${{ matrix.build.id }} ${{ matrix.target.platform }}
+    runs-on: ${{ matrix.target.runner }}
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        build: ${{ fromJSON(needs.resolve.outputs.builds) }}
+        target: ${{ fromJSON(needs.resolve.outputs.platforms) }}
+    env:
+      PLATFORM: ${{ matrix.target.platform }}
+      BUILD_ID: ${{ matrix.build.id }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Restore ccache
+        uses: actions/cache@v6
+        with:
+          path: ccache
+          key: ccache-${{ matrix.target.platform }}-3.3.5-${{ matrix.build.revision }}
+          restore-keys: ccache-${{ matrix.target.platform }}-3.3.5-
+
+      # Injects ./ccache into the BuildKit cache mount; its post step extracts it back.
+      - name: Inject ccache into BuildKit
+        uses: reproducible-containers/buildkit-cache-dance@v3
+        with:
+          cache-map: '{"ccache": "/ccache"}'
+
+      - name: Build test image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ matrix.target.platform }}
+          load: true
+          tags: trinitycore:test
+          build-args: |
+            TC_REF=${{ matrix.build.ref }}
+            TC_REVISION=${{ matrix.build.revision }}
+            TC_REVISION_DATE=${{ matrix.build.date }}
+            IMAGE_VERSION=${{ matrix.build.version }}
+          secrets: |
+            github_token=${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install host test dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev
+      - name: Account hash test
+        run: bash tests/tc-account-test.sh
+      - name: Entrypoint test
+        run: bash tests/entrypoint-check.sh
+      - name: Stack test
+        env:
+          TC_IMAGE: trinitycore
+          TC_IMAGE_TAG: test
+        run: bash tests/stack-test.sh
+
+      - name: Push by digest
+        id: push
+        if: matrix.build.push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ matrix.target.platform }}
+          provenance: false
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          build-args: |
+            TC_REF=${{ matrix.build.ref }}
+            TC_REVISION=${{ matrix.build.revision }}
+            TC_REVISION_DATE=${{ matrix.build.date }}
+            IMAGE_VERSION=${{ matrix.build.version }}
+          secrets: |
+            github_token=${{ secrets.GITHUB_TOKEN }}
+
+      - name: Save digest
+        if: matrix.build.push
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@v7
+        if: matrix.build.push
+        with:
+          name: digests-${{ matrix.build.id }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+
+  merge:
+    needs: [resolve, build]
+    # Runs even if another build failed; the digest count check below gates this build only.
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.pushes != '[]' }}
+    name: merge ${{ matrix.build.id }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: publish-ghcr
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        build: ${{ fromJSON(needs.resolve.outputs.pushes) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: digests-${{ matrix.build.id }}-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish tags
+        env:
+          TAGS: ${{ join(matrix.build.tags, ' ') }}
+          EXPECTED: ${{ needs.resolve.outputs.platform_count }}
+        run: |
+          set -euo pipefail
+          first=${TAGS%% *}
+          # Immutable tags (everything except the moving edge tag) must still be free.
+          for t in $TAGS; do
+            [ "$t" = 3.3.5-edge ] && continue
+            if out=$(docker buildx imagetools inspect "$IMAGE:$t" 2>&1); then
+              echo "Tag $IMAGE:$t appeared during the build. Tags are immutable; rerun with a new tag." >&2
+              exit 1
+            fi
+            grep -qi 'not found' <<<"$out" || { echo "Registry check failed: $out" >&2; exit 1; }
+          done
+          args=()
+          for t in $TAGS; do args+=(-t "$IMAGE:$t"); done
+          cd "$RUNNER_TEMP/digests"
+          files=(*)
+          [ "${#files[@]}" -eq "$EXPECTED" ] || { echo "Not every platform build of $first succeeded. Fix the failed build and rerun." >&2; exit 1; }
+          refs=()
+          for f in *; do refs+=("$IMAGE@sha256:$f"); done
+          docker buildx imagetools create "${args[@]}" "${refs[@]}"
+          docker buildx imagetools inspect "$IMAGE:$first"

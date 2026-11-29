@@ -1,0 +1,124 @@
+x-tc: &tc
+  image: ${TC_IMAGE:-ghcr.io/kingpin/trinitycore}:${TC_IMAGE_TAG:?set TC_IMAGE_TAG in .env}
+  environment: &tc-env
+    PUID: ${PUID:-1000}
+    PGID: ${PGID:-1000}
+
+x-db-env: &db-env
+  <<: *tc-env
+  DB_HOST: ${DB_HOST:-db}
+  DB_PORT: ${DB_PORT:-3306}
+  DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+  TC_LOGIN_DATABASE_INFO: ${DB_HOST:-db};${DB_PORT:-3306};trinity;${DB_PASSWORD};auth
+  TC_WORLD_DATABASE_INFO: ${DB_HOST:-db};${DB_PORT:-3306};trinity;${DB_PASSWORD};world
+  TC_CHARACTER_DATABASE_INFO: ${DB_HOST:-db};${DB_PORT:-3306};trinity;${DB_PASSWORD};characters
+  TC_DATA_DIR: /data
+  TC_LOGS_DIR: /logs
+  TC_SOURCE_DIRECTORY: /opt/trinitycore
+  TC_MY_SQLEXECUTABLE: /usr/bin/mariadb
+  TC_UPDATES_ENABLE_DATABASES: "0"
+
+services:
+  db:
+    image: mariadb:11.8
+    profiles: [db]
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-}
+      MARIADB_AUTO_UPGRADE: "1"
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    volumes:
+      - db-data:/var/lib/mysql
+
+  init:
+    <<: *tc
+    command: init
+    restart: "no"
+    environment:
+      <<: *db-env
+      DB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-}
+      ADMIN_USER: ${ADMIN_USER:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      EXTERNAL_ADDRESS: ${EXTERNAL_ADDRESS:?set EXTERNAL_ADDRESS in .env}
+      LOCAL_ADDRESS: ${LOCAL_ADDRESS:-}
+      REALM_NAME: ${REALM_NAME:-Trinity}
+      ALLOW_DOWNGRADE: ${ALLOW_DOWNGRADE:-0}
+    depends_on:
+      db:
+        condition: service_healthy
+        required: false
+    volumes:
+      - tc-logs:/logs
+      - ${BACKUP_DIR:-./backups}:/backups
+
+  authserver:
+    <<: *tc
+    command: authserver
+    init: true
+    restart: unless-stopped
+    environment: *db-env
+    ports:
+      - "3724:3724"
+    volumes:
+      - tc-logs:/logs
+    depends_on:
+      init:
+        condition: service_completed_successfully
+
+  worldserver:
+    <<: *tc
+    command: worldserver
+    init: true
+    stdin_open: true
+    tty: true
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment:
+      <<: *db-env
+      TC_CONSOLE_ENABLE: "1"
+    ports:
+      - "8085:8085"
+    volumes:
+      - tc-data:/data:ro
+      - tc-logs:/logs
+    depends_on:
+      init:
+        condition: service_completed_successfully
+
+  backup:
+    <<: *tc
+    entrypoint: ["/usr/local/bin/entrypoint.sh", "backup"]
+    command: ["loop"]
+    init: true
+    restart: unless-stopped
+    environment:
+      <<: *db-env
+      BACKUP_ENABLED: ${BACKUP_ENABLED:-1}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-7}
+    volumes:
+      - ${BACKUP_DIR:-./backups}:/backups
+    depends_on:
+      init:
+        condition: service_completed_successfully
+
+  extract:
+    <<: *tc
+    command: extract
+    profiles: [tools]
+    restart: "no"
+    environment:
+      <<: *tc-env
+      SKIP_MMAPS: ${SKIP_MMAPS:-0}
+      FORCE: ${FORCE:-0}
+    volumes:
+      - tc-data:/data
+      - ${WOW_CLIENT_DIR:-./wow-client-not-set}:/wow:ro
+
+volumes:
+  db-data:
+  tc-data:
+  tc-logs:
