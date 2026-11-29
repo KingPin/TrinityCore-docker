@@ -64,13 +64,18 @@ test_db_not_published() {
 
 test_db_tls() {
   compose up -d --wait db >/dev/null
-  # A fresh install runs the mariadb client and the worldserver updater, both over TLS.
+  # This user can only log in over TLS, so each step below proves its client used TLS:
+  # the mariadb client, the worldserver updater (fresh install) and authserver.
+  sql_as_root "CREATE USER 'trinity'@'%' IDENTIFIED BY '$(grep '^DB_PASSWORD=' tests/test.env | cut -d= -f2-)' REQUIRE SSL"
   DB_TLS=1 init_run >/dev/null 2>&1
-  local q="SHOW SESSION STATUS LIKE 'Ssl_version'"
-  assert_contains "$(DB_TLS=1 compose run --rm --no-deps -T --entrypoint /usr/local/bin/entrypoint.sh backup \
-    bash -c "source /usr/local/bin/lib.sh; db_query \"$q\"")" TLS
-  assert_contains "$(DB_TLS=1 compose run --rm --no-deps -T authserver printenv TC_LOGIN_DATABASE_INFO)" ";auth;ssl"
+  DB_TLS=1 compose up -d authserver >/dev/null 2>&1
+  local i
+  for ((i = 0; i < 60; i++)); do bash -c '</dev/tcp/127.0.0.1/3724' 2>/dev/null && break; sleep 1; done
+  ((i < 60)) || { echo "authserver did not start over TLS" >&2; return 1; }
   local out rc=0
+  out="$(DB_TLS=0 init_run 2>&1)" || rc=$?
+  ((rc != 0)) || { echo "DB_TLS=0 should fail for a REQUIRE SSL user" >&2; return 1; }
+  rc=0
   out="$(DB_TLS=yes init_run 2>&1)" || rc=$?
   ((rc != 0)) || { echo "DB_TLS=yes should be refused" >&2; return 1; }
   assert_contains "$out" DB_TLS
