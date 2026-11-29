@@ -62,6 +62,20 @@ test_db_not_published() {
   assert_eq "$(jq -r '[.services[].ports // [] | .[].published] | sort | join(",")' <<<"$json")" 3724,8085
 }
 
+test_db_tls() {
+  compose up -d --wait db >/dev/null
+  # A fresh install runs the mariadb client and the worldserver updater, both over TLS.
+  DB_TLS=1 init_run >/dev/null 2>&1
+  local q="SHOW SESSION STATUS LIKE 'Ssl_version'"
+  assert_contains "$(DB_TLS=1 compose run --rm --no-deps -T --entrypoint /usr/local/bin/entrypoint.sh backup \
+    bash -c "source /usr/local/bin/lib.sh; db_query \"$q\"")" TLS
+  assert_contains "$(DB_TLS=1 compose run --rm --no-deps -T authserver printenv TC_LOGIN_DATABASE_INFO)" ";auth;ssl"
+  local out rc=0
+  out="$(DB_TLS=yes init_run 2>&1)" || rc=$?
+  ((rc != 0)) || { echo "DB_TLS=yes should be refused" >&2; return 1; }
+  assert_contains "$out" DB_TLS
+}
+
 test_backup_now() {
   backup_setup
   backup now >/dev/null

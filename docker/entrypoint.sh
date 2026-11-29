@@ -28,6 +28,14 @@ fi
 # shellcheck source=docker/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
+[[ ${DB_TLS:-0} =~ ^[01]$ ]] || die "DB_TLS must be 0 or 1."
+if [[ ${DB_TLS:-0} == 1 ]]; then
+  # TrinityCore reads an optional sixth field; "ssl" makes the servers and the updater require TLS.
+  for v in TC_LOGIN_DATABASE_INFO TC_WORLD_DATABASE_INFO TC_CHARACTER_DATABASE_INFO; do
+    [[ -z ${!v:-} ]] || export "$v=${!v};ssl"
+  done
+fi
+
 [[ $# -gt 0 ]] || die "Usage: entrypoint.sh <init|backup|extract|authserver|worldserver|command> [args]"
 mode="$1"
 shift

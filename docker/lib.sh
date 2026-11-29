@@ -11,10 +11,12 @@ die() {
   exit 1
 }
 
-# Connection options shared by every client call. The DB is on the private
-# Compose network, so TLS is off. Passwords go through MYSQL_PWD only.
+# Connection options shared by every client call. The bundled DB is on the private
+# Compose network, so TLS is off unless DB_TLS=1. Passwords go through MYSQL_PWD only.
 _db_args() {
-  printf '%s\n' "--host=${DB_HOST:-db}" "--port=${DB_PORT:-3306}" --skip-ssl
+  local tls=--skip-ssl
+  [[ ${DB_TLS:-0} != 1 ]] || tls=--ssl
+  printf '%s\n' "--host=${DB_HOST:-db}" "--port=${DB_PORT:-3306}" "$tls"
 }
 
 db_query() {

@@ -8,6 +8,7 @@ x-db-env: &db-env
   <<: *tc-env
   DB_HOST: ${DB_HOST:-db}
   DB_PORT: ${DB_PORT:-3306}
+  DB_TLS: ${DB_TLS:-0}
   DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
   TC_LOGIN_DATABASE_INFO: ${DB_HOST:-db};${DB_PORT:-3306};trinity;${DB_PASSWORD};auth
   TC_WORLD_DATABASE_INFO: ${DB_HOST:-db};${DB_PORT:-3306};trinity;${DB_PASSWORD};world
