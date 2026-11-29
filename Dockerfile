@@ -8,7 +8,9 @@ ARG TC_BRANCH
 ARG TC_REF
 ARG TC_REVISION=""
 ARG BUILD_JOBS=""
-ENV DEBIAN_FRONTEND=noninteractive CCACHE_DIR=/ccache
+# TrinityCore uses precompiled headers; ccache caches them only with this sloppiness.
+ENV DEBIAN_FRONTEND=noninteractive CCACHE_DIR=/ccache CCACHE_MAXSIZE=1G \
+    CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential cmake ccache git 7zip curl jq ca-certificates \
       libboost-all-dev libssl-dev libmariadb-dev libreadline-dev libbz2-dev zlib1g-dev \
@@ -55,6 +57,7 @@ RUN --mount=type=cache,target=/ccache \
       -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
     && cmake --build /build -j"${BUILD_JOBS:-$(nproc)}" \
     && cmake --install /build \
+    && ccache -s \
     && find /opt/trinitycore/bin -type f -perm -u+x -exec strip {} + \
     && cp -r /src/sql /opt/trinitycore/sql
 

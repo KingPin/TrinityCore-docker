@@ -83,7 +83,8 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ccache
-          key: ccache-${{ matrix.target.platform }}-3.3.5-${{ matrix.build.revision }}
+          # The Dockerfile hash rotates the key when the build changes; an exact hit is never re-saved.
+          key: ccache-${{ matrix.target.platform }}-3.3.5-${{ matrix.build.revision }}-${{ hashFiles('Dockerfile') }}
           restore-keys: ccache-${{ matrix.target.platform }}-3.3.5-
 
       # Injects ./ccache into the BuildKit cache mount; its post step extracts it back.
