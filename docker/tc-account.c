@@ -1,7 +1,7 @@
 /*
  * tc-account: print the SRP6 salt and verifier TrinityCore 3.3.5 stores in auth.account.
  *
- * Usage: tc-account <username> <password> [salt_hex]
+ * Usage: tc-account <username> [salt_hex]   (password on stdin, one line)
  * Output: <SALT_HEX> <VERIFIER_HEX> (64 uppercase hex chars each), exit 0.
  * Bad input: message on stderr, exit 2.
  *
@@ -28,7 +28,7 @@ static const char *N_HEX =
 
 static int die_usage(void)
 {
-    fprintf(stderr, "usage: tc-account <username> <password> [salt_hex]\n");
+    fprintf(stderr, "usage: tc-account <username> [salt_hex] < password\n");
     return 2;
 }
 
@@ -142,21 +142,26 @@ done:
 
 int main(int argc, char **argv)
 {
-    char user[MAX_USER + 1], pass[MAX_PASS + 1];
+    char user[MAX_USER + 1], pass[MAX_PASS + 2];
     unsigned char salt[SALT_LEN], verifier[VERIFIER_LEN];
 
-    if (argc != 3 && argc != 4)
+    if (argc != 2 && argc != 3)
         return die_usage();
     if (!valid_user(argv[1])) {
         fprintf(stderr, "tc-account: username must be 1-16 letters or digits (A-Z, a-z, 0-9).\n");
         return 2;
     }
-    if (!valid_pass(argv[2])) {
+    /* stdin, not argv: argv is visible to every user on the host through ps. */
+    if (!fgets(pass, sizeof pass, stdin))
+        pass[0] = '\0';
+    pass[strcspn(pass, "\n")] = '\0';
+    if (!valid_pass(pass)) {
+        memset(pass, 0, sizeof pass);
         fprintf(stderr, "tc-account: password must be 1-16 printable ASCII characters.\n");
         return 2;
     }
-    if (argc == 4) {
-        if (!parse_salt(argv[3], salt)) {
+    if (argc == 3) {
+        if (!parse_salt(argv[2], salt)) {
             fprintf(stderr, "tc-account: salt must be 64 hex characters.\n");
             return 2;
         }
@@ -166,7 +171,6 @@ int main(int argc, char **argv)
     }
 
     strcpy(user, argv[1]);
-    strcpy(pass, argv[2]);
     upper_ascii(user);
     upper_ascii(pass);
 
@@ -174,6 +178,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "tc-account: SRP6 computation failed (OpenSSL error).\n");
         return 1;
     }
+    memset(pass, 0, sizeof pass);
 
     for (size_t i = 0; i < SALT_LEN; i++)
         printf("%02X", salt[i]);

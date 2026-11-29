@@ -3,12 +3,14 @@
 set -euo pipefail
 
 # shellcheck source=docker/lib.sh
-source /usr/local/bin/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 BACKUP_ROOT=/backups
-INTERVAL="${BACKUP_INTERVAL:-3600}"
+# Seconds between checks for a due daily backup; also the retry delay after a failure.
+INTERVAL=3600
 KEEP_DAYS="${BACKUP_KEEP_DAYS:-7}"
-[[ $KEEP_DAYS =~ ^[0-9]+$ ]] || die "BACKUP_KEEP_DAYS must be a whole number of days, such as 7."
+# 0 is refused: prune would delete the daily backup the loop just made.
+[[ $KEEP_DAYS =~ ^[1-9][0-9]*$ ]] || die "BACKUP_KEEP_DAYS must be a whole number of days, 1 or more, such as 7."
 
 run_backup() {
   local reason="$1" name tmp args
@@ -24,12 +26,12 @@ run_backup() {
     rm -rf "$tmp"
     die "The backup failed. Check that the database is running and that DB_PASSWORD is correct."
   fi
-  mv "$tmp" "$BACKUP_ROOT/$name"
+  mv "$tmp" "$BACKUP_ROOT/$name" || die "Cannot finish the backup in /backups. Check free disk space and permissions."
   echo "$BACKUP_ROOT/$name"
 }
 
 prune() {
-  find "$BACKUP_ROOT" -maxdepth 1 -type d -name '*-daily' -mtime "+$KEEP_DAYS" -exec rm -rf {} +
+  find "$BACKUP_ROOT" -maxdepth 1 -type d -name '*-daily' -mmin "+$((KEEP_DAYS * 1440))" -exec rm -rf {} +
   find "$BACKUP_ROOT" -maxdepth 1 -type d -name '.tmp-*' -mtime +1 -exec rm -rf {} +
 }
 

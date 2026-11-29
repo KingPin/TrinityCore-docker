@@ -4,7 +4,7 @@
 set -euo pipefail
 
 # shellcheck source=docker/lib.sh
-source /usr/local/bin/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 short() { printf '%s' "${1:0:7}"; }
 
@@ -120,7 +120,7 @@ if [[ -n $ADMIN_USER ]]; then
     log "Account ${ADMIN_USER^^} exists, not changed."
   else
     [[ -n $ADMIN_PASSWORD ]] || die "Set ADMIN_PASSWORD to create ADMIN_USER."
-    hash="$(tc-account "$ADMIN_USER" "$ADMIN_PASSWORD")" && [[ -n $hash ]] || die "Cannot compute the admin account password hash."
+    hash="$(printf '%s\n' "$ADMIN_PASSWORD" | tc-account "$ADMIN_USER")" && [[ -n $hash ]] || die "Cannot compute the admin account password hash."
     read -r salt verifier <<<"$hash"
     db_query "INSERT INTO auth.account (username, salt, verifier, expansion) VALUES (UPPER('$ADMIN_USER'), UNHEX('$salt'), UNHEX('$verifier'), 2);
       INSERT INTO auth.account_access (AccountID, SecurityLevel, RealmID, Comment)

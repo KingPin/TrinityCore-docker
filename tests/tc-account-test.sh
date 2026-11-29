@@ -12,11 +12,12 @@ ERR=""
 pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1: $2"; FAILED=1; }
 
-# run_bin <args...>: sets RC, OUT (stdout), ERR (stderr)
+# run_bin <user> <password> [salt]: the password goes on stdin; sets RC, OUT (stdout), ERR (stderr)
 run_bin() {
-  local errf
+  local errf user="$1" pass="$2"
+  shift 2
   errf="$(mktemp)"
-  OUT="$("$BIN" "$@" 2>"$errf")" && RC=0 || RC=$?
+  OUT="$(printf '%s\n' "$pass" | "$BIN" "$user" "$@" 2>"$errf")" && RC=0 || RC=$?
   ERR="$(cat "$errf")"
   rm -f "$errf"
 }

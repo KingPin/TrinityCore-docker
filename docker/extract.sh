@@ -13,7 +13,7 @@ if [[ "${FORCE:-0}" == 1 ]]; then
   log "FORCE=1: removing all extracted data."
   rm -rf /data/.done-* dbc maps Cameras Buildings vmaps mmaps
 fi
-if [[ "${SKIP_MMAPS:-0}" != 1 ]]; then
+if [[ "${SKIP_MMAPS:-0}" != 1 && ! -e /data/.done-mmaps ]]; then
   log "Warning: the mmaps step can take hours. Set SKIP_MMAPS=1 to skip it."
 fi
 

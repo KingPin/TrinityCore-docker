@@ -16,7 +16,8 @@ fi
 
 if [[ $(id -u) -eq 0 ]]; then
   for dir in /data /logs /backups; do
-    if [[ -d $dir && $(stat -c %u:%g "$dir") != "$PUID:$PGID" ]]; then
+    # Any entry with another owner, not just the top directory (e.g. files restored as root).
+    if [[ -d $dir && -n $(find "$dir" \( ! -user "$PUID" -o ! -group "$PGID" \) -print -quit 2>/dev/null) ]]; then
       chown -R "$PUID:$PGID" "$dir" 2>/dev/null \
         || echo "Note: cannot change the owner of $dir (read-only mount?). Continuing." >&2
     fi
@@ -25,7 +26,15 @@ if [[ $(id -u) -eq 0 ]]; then
 fi
 
 # shellcheck source=docker/lib.sh
-source /usr/local/bin/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+[[ ${DB_TLS:-0} =~ ^[01]$ ]] || die "DB_TLS must be 0 or 1."
+if [[ ${DB_TLS:-0} == 1 ]]; then
+  # TrinityCore reads an optional sixth field; "ssl" makes the servers and the updater require TLS.
+  for v in TC_LOGIN_DATABASE_INFO TC_WORLD_DATABASE_INFO TC_CHARACTER_DATABASE_INFO; do
+    [[ -z ${!v:-} ]] || export "$v=${!v};ssl"
+  done
+fi
 
 [[ $# -gt 0 ]] || die "Usage: entrypoint.sh <init|backup|extract|authserver|worldserver|command> [args]"
 mode="$1"

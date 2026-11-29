@@ -23,7 +23,17 @@ By default Compose starts a MariaDB container. You can use your own server inste
 4. Choose how the databases are made.
    - Let init make them. Set `DB_ROOT_PASSWORD` to the root password of your server. Init creates the databases `auth`, `characters` and `world`, and the user `trinity`.
    - Make them yourself. Set `DB_ROOT_PASSWORD=` explicitly empty in `.env` and run the SQL below as an admin.
-5. Start: `docker compose up -d`.
+5. Optional: set `DB_TLS=1` if the database is on another machine. See [TLS](#tls).
+6. Start: `docker compose up -d`.
+
+## TLS
+
+By default the connection to the database is not encrypted. This is safe for the bundled database, which is only on the private Compose network.
+
+Set `DB_TLS=1` when the database is on another machine. Then:
+
+- Init, backup and the servers refuse to connect without TLS.
+- The client checks the server certificate. Use a certificate that your system trusts, or a MariaDB 11.4 or newer server, which lets the client check its self-signed certificate through the `trinity` password.
 
 ## SQL for pre-created databases
 

@@ -62,6 +62,25 @@ test_db_not_published() {
   assert_eq "$(jq -r '[.services[].ports // [] | .[].published] | sort | join(",")' <<<"$json")" 3724,8085
 }
 
+test_db_tls() {
+  compose up -d --wait db >/dev/null
+  # This user can only log in over TLS, so each step below proves its client used TLS:
+  # the mariadb client, the worldserver updater (fresh install) and authserver.
+  sql_as_root "CREATE USER 'trinity'@'%' IDENTIFIED BY '$(grep '^DB_PASSWORD=' tests/test.env | cut -d= -f2-)' REQUIRE SSL"
+  DB_TLS=1 init_run >/dev/null 2>&1
+  DB_TLS=1 compose up -d authserver >/dev/null 2>&1
+  local i
+  for ((i = 0; i < 60; i++)); do bash -c '</dev/tcp/127.0.0.1/3724' 2>/dev/null && break; sleep 1; done
+  ((i < 60)) || { echo "authserver did not start over TLS" >&2; return 1; }
+  local out rc=0
+  out="$(DB_TLS=0 init_run 2>&1)" || rc=$?
+  ((rc != 0)) || { echo "DB_TLS=0 should fail for a REQUIRE SSL user" >&2; return 1; }
+  rc=0
+  out="$(DB_TLS=yes init_run 2>&1)" || rc=$?
+  ((rc != 0)) || { echo "DB_TLS=yes should be refused" >&2; return 1; }
+  assert_contains "$out" DB_TLS
+}
+
 test_backup_now() {
   backup_setup
   backup now >/dev/null
@@ -86,10 +105,24 @@ test_backup_prune() {
     mkdir "$BACKUP_DIR/$n"
     touch -d '30 days ago' "$BACKUP_DIR/$n"
   done
+  # BACKUP_KEEP_DAYS=7 means 168 hours, not 8 full days.
+  mkdir "$BACKUP_DIR/20200102T000000Z-daily" "$BACKUP_DIR/20200103T000000Z-daily"
+  touch -d '169 hours ago' "$BACKUP_DIR/20200102T000000Z-daily"
+  touch -d '167 hours ago' "$BACKUP_DIR/20200103T000000Z-daily"
   backup now >/dev/null
+  [[ ! -e "$BACKUP_DIR/20200102T000000Z-daily" ]]
+  [[ -d "$BACKUP_DIR/20200103T000000Z-daily" ]]
   [[ ! -e "$BACKUP_DIR/20200101T000000Z-daily" ]]
   [[ ! -e "$BACKUP_DIR/.tmp-20200101T000000Z-daily" ]]
   [[ -d "$BACKUP_DIR/20200101T000000Z-manual" ]]
+}
+
+test_backup_keep_days_zero_refused() {
+  backup_setup
+  local out rc=0
+  out="$(BACKUP_KEEP_DAYS=0 backup now 2>&1)" || rc=$?
+  ((rc != 0)) || { echo "BACKUP_KEEP_DAYS=0 should be refused" >&2; return 1; }
+  assert_contains "$out" BACKUP_KEEP_DAYS
 }
 
 test_backup_disabled() {
@@ -104,7 +137,7 @@ test_backup_disabled() {
 test_backup_loop_survives_failure() {
   backup_setup
   trap 'docker rm -f tc-test-backup-fail >/dev/null 2>&1' RETURN
-  DB_PASSWORD=wrong BACKUP_INTERVAL=3 compose run -d --no-deps --name tc-test-backup-fail backup >/dev/null
+  DB_PASSWORD=wrong compose run -d --no-deps --name tc-test-backup-fail backup >/dev/null
   sleep 8
   assert_eq "$(docker inspect -f '{{.State.Running}}' tc-test-backup-fail)" true
   assert_contains "$(docker logs tc-test-backup-fail 2>&1)" "Daily backup failed"
@@ -127,6 +160,16 @@ test_backup_restore() {
   assert_contains "$(backup restore "$folder")" "Restored $folder."
   assert_eq "$(sql_as_trinity "SELECT GROUP_CONCAT(id) FROM auth.account")" 1
   assert_eq "$(sql_as_trinity "SHOW TABLES FROM auth LIKE 'newer'")" ""
+}
+
+test_restore_wrong_db_password() {
+  backup_setup
+  mkdir "$BACKUP_DIR/x"
+  echo | gzip >"$BACKUP_DIR/x/trinity.sql.gz"
+  local out rc=0
+  out="$(DB_PASSWORD=wrong backup restore x 2>&1)" || rc=$?
+  ((rc != 0)) || { echo "restore should fail" >&2; return 1; }
+  assert_contains "$out" "Cannot check whether the servers are running"
 }
 
 test_backup_failure_leaves_nothing() {
@@ -276,6 +319,7 @@ test_init_rejects_bad_admin_user() {
   init_fresh
   ADMIN_USER="x';DROP TABLE account;--" init_try
   [[ $INIT_RC -ne 0 ]]
+  assert_contains "$INIT_OUT" "ADMIN_USER must be"
   assert_eq "$(sql_as_root "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='auth' AND table_name='account'")" 1
 }
 
@@ -383,7 +427,7 @@ test_extract_runs_all_steps() {
   assert_eq "$(data_sh 'cat /data/calls.log')" "mapextractor -i /wow -o /data
 vmap4extractor -d /wow
 vmap4assembler Buildings vmaps
-mmaps_generator --threads $(nproc)"
+mmaps_generator --threads $(data_sh nproc)"
   data_sh 'cd /data && test -e .done-maps && test -e .done-vmaps-extract && test -e .done-vmaps-assemble && test -e .done-mmaps && ! test -e Buildings'
 }
 
@@ -405,8 +449,15 @@ test_extract_empty_output() {
   local out rc=0
   out="$(extract -e EMPTY_STEP=mapextractor 2>&1)" || rc=$?
   ((rc != 0)) || { echo "run should fail" >&2; return 1; }
-  assert_contains "$out" maps
+  assert_contains "$out" "maps produced no output"
   data_sh '! test -e /data/.done-maps'
+}
+
+test_extract_done_mmaps_no_warning() {
+  extract >/dev/null 2>&1
+  local out
+  out="$(extract 2>&1)"
+  [[ $out != *"mmaps step can take hours"* ]] || { echo "warning shown with mmaps done" >&2; return 1; }
 }
 
 test_extract_skip_mmaps() {
@@ -434,7 +485,7 @@ test_extract_no_client() {
 main() {
   local tests=("$@") t out rc
   if ((${#tests[@]} == 0)); then
-    mapfile -t tests < <(grep -oE '^test_[A-Za-z0-9_]+' "${BASH_SOURCE[0]}")
+    mapfile -t tests < <(sed -nE 's/^(test_[A-Za-z0-9_]+)\(\).*/\1/p' "${BASH_SOURCE[0]}")
   fi
   for t in "${tests[@]}"; do
     reset

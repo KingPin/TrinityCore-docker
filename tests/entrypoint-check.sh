@@ -48,6 +48,18 @@ test_chown_root_owned_mount() {
   [[ $owner == 1234 ]]
 }
 
+test_chown_nested_root_file() {
+  local base owner
+  base=$(mktemp -d)
+  # top directory already owned by PUID, one file inside owned by root
+  docker run --rm --entrypoint sh -v "$base:/x" "$TEST_IMAGE" -c 'mkdir /x/b && touch /x/b/f && chown 1234:1234 /x/b'
+  docker run --rm -e PUID=1234 -e PGID=1234 -v "$base/b:/backups" "$TEST_IMAGE" true
+  owner=$(stat -c %u "$base/b/f")
+  docker run --rm --entrypoint rm -v "$base:/x" "$TEST_IMAGE" -rf /x/b
+  rmdir "$base"
+  [[ $owner == 1234 ]]
+}
+
 test_rejects_root_puid() {
   local out rc=0
   out=$(docker run --rm -e PUID=0 "$TEST_IMAGE" id -u 2>&1) || rc=$?
@@ -60,7 +72,7 @@ test_no_mode_usage() {
   [[ $rc -ne 0 && $out == *Usage* ]]
 }
 
-for t in test_worldserver_no_data test_worldserver_readonly_empty_volume test_privilege_drop test_revision_env test_chown_root_owned_mount test_rejects_root_puid test_no_mode_usage; do
+for t in test_worldserver_no_data test_worldserver_readonly_empty_volume test_privilege_drop test_revision_env test_chown_root_owned_mount test_chown_nested_root_file test_rejects_root_puid test_no_mode_usage; do
   check "$t"
 done
 exit "$fail"
