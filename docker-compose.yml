@@ -32,6 +32,9 @@ services:
       interval: 5s
       timeout: 5s
       retries: 30
+      # Probe every second until the first success (Docker Engine 25+; older engines ignore it).
+      start_period: 1m
+      start_interval: 1s
     volumes:
       - db-data:/var/lib/mysql
 
