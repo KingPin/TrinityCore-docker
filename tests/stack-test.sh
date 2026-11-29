@@ -86,7 +86,13 @@ test_backup_prune() {
     mkdir "$BACKUP_DIR/$n"
     touch -d '30 days ago' "$BACKUP_DIR/$n"
   done
+  # BACKUP_KEEP_DAYS=7 means 168 hours, not 8 full days.
+  mkdir "$BACKUP_DIR/20200102T000000Z-daily" "$BACKUP_DIR/20200103T000000Z-daily"
+  touch -d '169 hours ago' "$BACKUP_DIR/20200102T000000Z-daily"
+  touch -d '167 hours ago' "$BACKUP_DIR/20200103T000000Z-daily"
   backup now >/dev/null
+  [[ ! -e "$BACKUP_DIR/20200102T000000Z-daily" ]]
+  [[ -d "$BACKUP_DIR/20200103T000000Z-daily" ]]
   [[ ! -e "$BACKUP_DIR/20200101T000000Z-daily" ]]
   [[ ! -e "$BACKUP_DIR/.tmp-20200101T000000Z-daily" ]]
   [[ -d "$BACKUP_DIR/20200101T000000Z-manual" ]]
@@ -104,7 +110,7 @@ test_backup_disabled() {
 test_backup_loop_survives_failure() {
   backup_setup
   trap 'docker rm -f tc-test-backup-fail >/dev/null 2>&1' RETURN
-  DB_PASSWORD=wrong BACKUP_INTERVAL=3 compose run -d --no-deps --name tc-test-backup-fail backup >/dev/null
+  DB_PASSWORD=wrong compose run -d --no-deps --name tc-test-backup-fail backup >/dev/null
   sleep 8
   assert_eq "$(docker inspect -f '{{.State.Running}}' tc-test-backup-fail)" true
   assert_contains "$(docker logs tc-test-backup-fail 2>&1)" "Daily backup failed"
