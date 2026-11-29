@@ -23,6 +23,7 @@ RUN if [ -n "$TC_REVISION" ] && [ "$TC_REVISION" != "$(git -C /src rev-parse HEA
       echo "TC_REVISION $TC_REVISION does not match checked-out $(git -C /src rev-parse HEAD). Fix the build arguments." >&2; exit 1; fi
 
 # TDB: find the release asset, patch the filename compiled into the updater, download the SQL.
+# RUN uses dash (no pipefail), so curl and jq run as separate steps to report each failure.
 RUN --mount=type=secret,id=github_token \
     set -eu; \
     cd /src; \
@@ -30,8 +31,10 @@ RUN --mount=type=secret,id=github_token \
       || { echo "No TDB335.* tag is reachable from TC_REF $TC_REF on branch $TC_BRANCH. Set TC_BRANCH/TC_REF to a 3.3.5 ref." >&2; exit 1; }; \
     API="https://api.github.com/repos/TrinityCore/TrinityCore/releases/tags/$TDB_TAG"; \
     AUTH=""; [ -s /run/secrets/github_token ] && AUTH="Authorization: Bearer $(cat /run/secrets/github_token)"; \
-    ASSET=$(curl -fsSL ${AUTH:+-H "$AUTH"} "$API" | jq -r '[.assets[].name | select(test("^TDB_full_world_.*\\.7z$"))][0] // empty') \
+    JSON=$(curl -fsSL ${AUTH:+-H "$AUTH"} "$API") \
       || { echo "Cannot read $API. Check the network or pass a github_token secret." >&2; exit 1; }; \
+    ASSET=$(printf '%s' "$JSON" | jq -r '[.assets[].name | select(test("^TDB_full_world_.*\\.7z$"))][0] // empty') \
+      || { echo "Unexpected response from $API." >&2; exit 1; }; \
     [ -n "$ASSET" ] || { echo "No TDB_full_world_*.7z asset at $API." >&2; exit 1; }; \
     URL="https://github.com/TrinityCore/TrinityCore/releases/download/$TDB_TAG/$ASSET"; \
     SQL="${ASSET%.7z}.sql"; \
