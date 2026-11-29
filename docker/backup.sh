@@ -3,7 +3,7 @@
 set -euo pipefail
 
 # shellcheck source=docker/lib.sh
-source /usr/local/bin/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 BACKUP_ROOT=/backups
 # Seconds between checks for a due daily backup; also the retry delay after a failure.

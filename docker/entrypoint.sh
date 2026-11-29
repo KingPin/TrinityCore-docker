@@ -25,7 +25,7 @@ if [[ $(id -u) -eq 0 ]]; then
 fi
 
 # shellcheck source=docker/lib.sh
-source /usr/local/bin/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 [[ $# -gt 0 ]] || die "Usage: entrypoint.sh <init|backup|extract|authserver|worldserver|command> [args]"
 mode="$1"

@@ -4,7 +4,7 @@
 set -euo pipefail
 
 # shellcheck source=docker/lib.sh
-source /usr/local/bin/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 short() { printf '%s' "${1:0:7}"; }
 
