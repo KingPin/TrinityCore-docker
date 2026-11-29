@@ -425,6 +425,13 @@ test_extract_empty_output() {
   data_sh '! test -e /data/.done-maps'
 }
 
+test_extract_done_mmaps_no_warning() {
+  extract >/dev/null 2>&1
+  local out
+  out="$(extract 2>&1)"
+  [[ $out != *"mmaps step can take hours"* ]] || { echo "warning shown with mmaps done" >&2; return 1; }
+}
+
 test_extract_skip_mmaps() {
   extract -e SKIP_MMAPS=1 >/dev/null 2>&1
   assert_eq "$(data_sh 'grep -c mmaps_generator /data/calls.log || true')" 0
