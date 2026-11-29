@@ -9,7 +9,8 @@ BACKUP_ROOT=/backups
 # Seconds between checks for a due daily backup; also the retry delay after a failure.
 INTERVAL=3600
 KEEP_DAYS="${BACKUP_KEEP_DAYS:-7}"
-[[ $KEEP_DAYS =~ ^[0-9]+$ ]] || die "BACKUP_KEEP_DAYS must be a whole number of days, such as 7."
+# 0 is refused: prune would delete the daily backup the loop just made.
+[[ $KEEP_DAYS =~ ^[1-9][0-9]*$ ]] || die "BACKUP_KEEP_DAYS must be a whole number of days, 1 or more, such as 7."
 
 run_backup() {
   local reason="$1" name tmp args

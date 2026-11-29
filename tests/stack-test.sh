@@ -117,6 +117,14 @@ test_backup_prune() {
   [[ -d "$BACKUP_DIR/20200101T000000Z-manual" ]]
 }
 
+test_backup_keep_days_zero_refused() {
+  backup_setup
+  local out rc=0
+  out="$(BACKUP_KEEP_DAYS=0 backup now 2>&1)" || rc=$?
+  ((rc != 0)) || { echo "BACKUP_KEEP_DAYS=0 should be refused" >&2; return 1; }
+  assert_contains "$out" BACKUP_KEEP_DAYS
+}
+
 test_backup_disabled() {
   backup_setup
   trap 'docker rm -f tc-test-backup-off >/dev/null 2>&1' RETURN
