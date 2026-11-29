@@ -146,7 +146,8 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: matrix.build.push
         with:
-          name: digests-${{ matrix.build.id }}-${{ strategy.job-index }}
+          # Tags cannot contain "+", so the merge pattern "<id>+*" matches only this build.
+          name: digests-${{ matrix.build.id }}+${{ strategy.job-index }}
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
 
@@ -167,10 +168,9 @@ jobs:
       matrix:
         build: ${{ fromJSON(needs.resolve.outputs.pushes) }}
     steps:
-      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          pattern: digests-${{ matrix.build.id }}-*
+          pattern: digests-${{ matrix.build.id }}+*
           path: ${{ runner.temp }}/digests
           merge-multiple: true
       - uses: docker/setup-buildx-action@v4

@@ -1,0 +1,10 @@
+version: 2
+updates:
+  # Actions are pinned to major tags, so this only opens a PR for a new major version.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
