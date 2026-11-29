@@ -16,7 +16,8 @@ fi
 
 if [[ $(id -u) -eq 0 ]]; then
   for dir in /data /logs /backups; do
-    if [[ -d $dir && $(stat -c %u:%g "$dir") != "$PUID:$PGID" ]]; then
+    # Any entry with another owner, not just the top directory (e.g. files restored as root).
+    if [[ -d $dir && -n $(find "$dir" \( ! -user "$PUID" -o ! -group "$PGID" \) -print -quit 2>/dev/null) ]]; then
       chown -R "$PUID:$PGID" "$dir" 2>/dev/null \
         || echo "Note: cannot change the owner of $dir (read-only mount?). Continuing." >&2
     fi
